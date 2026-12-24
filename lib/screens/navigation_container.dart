@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/target_provider.dart';
+import '../services/app_update_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_update_dialog.dart';
 import 'dashboard_screen.dart';
 import 'weight_entry_screen.dart';
 import 'settings_screen.dart';
@@ -15,6 +17,7 @@ class NavigationContainer extends StatefulWidget {
 
 class _NavigationContainerState extends State<NavigationContainer> {
   int _currentIndex = 0;
+  bool _hasCheckedUpdate = false;
 
   final FocusNode _weightFocusNode = FocusNode();
   late final List<Widget> _screens;
@@ -36,6 +39,15 @@ class _NavigationContainerState extends State<NavigationContainer> {
       WeightEntryScreen(weightFocusNode: _weightFocusNode),
       const SettingsScreen(),
     ];
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdateOnce());
+  }
+
+  Future<void> _checkUpdateOnce() async {
+    if (_hasCheckedUpdate) return;
+    _hasCheckedUpdate = true;
+    final update = await AppUpdateService.instance.checkForUpdate(silent: true);
+    if (!mounted || update == null) return;
+    await showAppUpdateDialog(context, update);
   }
 
   @override

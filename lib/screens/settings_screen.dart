@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/target_provider.dart';
+import '../services/app_update_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_update_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -17,6 +19,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _newGoldError;
   String? _usedGoldError;
   String? _resetDayError;
+  String _appVersion = '1.0.0';
+  bool _checkingUpdate = false;
 
   String _formatTarget(double value) =>
       value == value.truncateToDouble() ? value.toStringAsFixed(0) : value.toString();
@@ -34,6 +38,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _resetDayController = TextEditingController(
       text: provider.targets.resetDay.toString(),
     );
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAppVersion() async {
+    final version = await AppUpdateService.instance.getCurrentVersion();
+    if (!mounted || version == '0.0.0') return;
+    setState(() => _appVersion = version);
+  }
+
+  Future<void> _checkForUpdates() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    try {
+      final update = await AppUpdateService.instance.checkForUpdate(silent: false);
+      if (!mounted) return;
+      if (update != null) {
+        await showAppUpdateDialog(context, update);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('You are on the latest version'),
+            backgroundColor: AppTheme.primaryGold,
+          ),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Failed to check for updates. Please try again.'),
+          backgroundColor: Color(0xFFBA1A1A),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
   }
 
   @override
@@ -387,12 +427,118 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             const SizedBox(height: 32),
-            const Padding(
-              padding: EdgeInsets.only(bottom: 24),
+            // Section: App Updates
+            Row(
+              children: [
+                const Icon(
+                  Icons.system_update,
+                  size: 18,
+                  color: AppTheme.primaryGold,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'APP UPDATES',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: AppTheme.primaryGold,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1.5,
+                      ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.outlineVariantGold),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppTheme.obsidianDark.withValues(alpha: 0.04),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AppTheme.metallicGold.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(
+                          Icons.system_update,
+                          color: AppTheme.primaryGold,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Eltarget Updates',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
+                            Text(
+                              'Current version: v$_appVersion',
+                              style: const TextStyle(
+                                color: AppTheme.obsidianGrey,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    height: 48,
+                    child: OutlinedButton.icon(
+                      onPressed: _checkingUpdate ? null : _checkForUpdates,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.primaryGold,
+                        side: const BorderSide(color: AppTheme.outlineVariantGold),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      icon: _checkingUpdate
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppTheme.primaryGold,
+                              ),
+                            )
+                          : const Icon(Icons.refresh, size: 18),
+                      label: Text(
+                        _checkingUpdate ? 'Checking…' : 'Check for Updates',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 32),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 24),
               child: Center(
                 child: Text(
-                  'GOLD LEDGER V2.4.1 (STABLE)',
-                  style: TextStyle(
+                  'ELTARGET V$_appVersion',
+                  style: const TextStyle(
                     color: AppTheme.obsidianGrey,
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
