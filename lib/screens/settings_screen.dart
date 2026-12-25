@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../providers/target_provider.dart';
 import '../services/app_update_service.dart';
@@ -19,7 +20,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _newGoldError;
   String? _usedGoldError;
   String? _resetDayError;
-  String _appVersion = '1.0.0';
+  String _appVersion = '1.0.1';
   bool _checkingUpdate = false;
 
   String _formatTarget(double value) =>
@@ -153,6 +154,191 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       );
     }
+  }
+
+  Future<void> _exportBackup() async {
+    final provider = Provider.of<TargetProvider>(context, listen: false);
+    await Clipboard.setData(ClipboardData(text: provider.exportBackupJson()));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Backup copied to clipboard (${provider.entries.length} entries)'),
+        backgroundColor: AppTheme.primaryGold,
+      ),
+    );
+  }
+
+  Future<void> _showImportDialog() async {
+    final controller = TextEditingController();
+    bool replace = false;
+    bool isImporting = false;
+    String? errorText;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            return PopScope(
+              canPop: !isImporting,
+              child: AlertDialog(
+                backgroundColor: AppTheme.surfaceContainerLowest,
+                title: const Text(
+                  'Import Backup',
+                  style: TextStyle(
+                    color: AppTheme.obsidianDark,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<bool>(
+                          segments: const [
+                            ButtonSegment<bool>(
+                              value: false,
+                              label: Text('Merge', style: TextStyle(fontWeight: FontWeight.bold)),
+                            ),
+                            ButtonSegment<bool>(
+                              value: true,
+                              label: Text('Replace', style: TextStyle(fontWeight: FontWeight.bold)),
+                            ),
+                          ],
+                          selected: {replace},
+                          onSelectionChanged: isImporting
+                              ? null
+                              : (selection) => setDialogState(() => replace = selection.first),
+                          style: SegmentedButton.styleFrom(
+                            selectedBackgroundColor: AppTheme.metallicGold,
+                            selectedForegroundColor: const Color(0xFF554300),
+                            foregroundColor: AppTheme.obsidianGrey,
+                            minimumSize: const Size.fromHeight(44),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            side: const BorderSide(color: AppTheme.outlineVariantGold),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        replace
+                            ? 'Replace overwrites all current entries and targets.'
+                            : 'Merge adds missing entries and keeps current targets.',
+                        style: const TextStyle(color: AppTheme.obsidianGrey, fontSize: 12),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: controller,
+                        maxLines: 5,
+                        enabled: !isImporting,
+                        onChanged: (_) {
+                          if (errorText != null) setDialogState(() => errorText = null);
+                        },
+                        style: AppTheme.dataDisplay(fontSize: 12, color: AppTheme.onSurfaceDark),
+                        decoration: InputDecoration(
+                          labelText: 'Backup JSON',
+                          hintText: '{"version":1,"targets":{...},"entries":[...]}',
+                          errorText: errorText,
+                          fillColor: AppTheme.surfaceContainerLow,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: isImporting
+                              ? null
+                              : () async {
+                                  final data = await Clipboard.getData(Clipboard.kTextPlain);
+                                  if (data?.text != null) {
+                                    controller.text = data!.text!;
+                                    setDialogState(() => errorText = null);
+                                  }
+                                },
+                          icon: const Icon(Icons.paste, size: 16),
+                          label: const Text('Paste'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: isImporting ? null : () => Navigator.pop(dialogContext),
+                    child: const Text('Cancel', style: TextStyle(color: AppTheme.obsidianGrey)),
+                  ),
+                  ElevatedButton(
+                    onPressed: isImporting
+                        ? null
+                        : () async {
+                            final raw = controller.text.trim();
+                            if (raw.isEmpty) {
+                              setDialogState(() => errorText = 'Please paste backup JSON');
+                              return;
+                            }
+                            setDialogState(() {
+                              isImporting = true;
+                              errorText = null;
+                            });
+                            final provider = Provider.of<TargetProvider>(context, listen: false);
+                            try {
+                              final count = await provider.importBackupJson(raw, replace: replace);
+                              if (!dialogContext.mounted) return;
+                              Navigator.pop(dialogContext);
+                              if (!mounted) return;
+                              if (replace) {
+                                _newGoldController.text =
+                                    _formatTarget(provider.targets.newGoldTarget);
+                                _usedGoldController.text =
+                                    _formatTarget(provider.targets.usedGoldTarget);
+                                _resetDayController.text = provider.targets.resetDay.toString();
+                              }
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    replace
+                                        ? 'Replaced data with $count entries'
+                                        : 'Merged $count new entries',
+                                  ),
+                                  backgroundColor: AppTheme.primaryGold,
+                                ),
+                              );
+                            } on FormatException {
+                              if (dialogContext.mounted) {
+                                setDialogState(() {
+                                  isImporting = false;
+                                  errorText = 'Invalid backup JSON format';
+                                });
+                              }
+                            } catch (_) {
+                              if (dialogContext.mounted) {
+                                setDialogState(() {
+                                  isImporting = false;
+                                  errorText = 'Failed to save imported data';
+                                });
+                              }
+                            }
+                          },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.obsidianDark,
+                      foregroundColor: AppTheme.metallicGold,
+                    ),
+                    child: const Text('Import', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+    controller.dispose();
   }
 
   @override
@@ -422,6 +608,97 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         side: const BorderSide(color: AppTheme.outlineVariantGold),
                       ),
                     ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 32),
+            // Section: Data Backup
+            Row(
+              children: [
+                const Icon(
+                  Icons.backup,
+                  size: 18,
+                  color: AppTheme.primaryGold,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'DATA BACKUP',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: AppTheme.primaryGold,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1.5,
+                      ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.outlineVariantGold),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppTheme.obsidianDark.withValues(alpha: 0.04),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Move entries between devices or keep a copy of your data as JSON.',
+                    style: TextStyle(color: AppTheme.obsidianGrey, fontSize: 12),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 48,
+                          child: OutlinedButton.icon(
+                            onPressed: _exportBackup,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppTheme.primaryGold,
+                              side: const BorderSide(color: AppTheme.outlineVariantGold),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            icon: const Icon(Icons.copy, size: 18),
+                            label: const Text(
+                              'Export',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: SizedBox(
+                          height: 48,
+                          child: ElevatedButton.icon(
+                            onPressed: _showImportDialog,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.obsidianDark,
+                              foregroundColor: AppTheme.metallicGold,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            icon: const Icon(Icons.download, size: 18),
+                            label: const Text(
+                              'Import',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

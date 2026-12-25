@@ -209,5 +209,75 @@ void main() {
       await expectLater(failingProvider.addEntry(10.0, true, 'test'), throwsException);
       expect(failingProvider.entries, isEmpty);
     });
+
+    test('exportBackupJson and importBackupJson support replace, merge, and reject invalid JSON', () async {
+      final originalDate = DateTime(2026, 5, 10, 14, 30);
+      SharedPreferences.setMockInitialValues({
+        'eltarget_entries': jsonEncode([
+          {
+            'id': 'e1',
+            'weight': 10.0,
+            'isNewGold': true,
+            'notes': 'first',
+            'dateTime': originalDate.toIso8601String(),
+          },
+        ]),
+        'eltarget_targets': jsonEncode({
+          'newGoldTarget': 2500.0,
+          'usedGoldTarget': 500.0,
+          'resetDay': 12,
+        }),
+      });
+
+      final source = TargetProvider(storageService: StorageService());
+      await source.init();
+      final backupJson = source.exportBackupJson();
+
+      // Replace mode restores exact entries, timestamps, and targets
+      SharedPreferences.setMockInitialValues({});
+      final dest = TargetProvider(storageService: StorageService());
+      await dest.init();
+      final replacedCount = await dest.importBackupJson(backupJson, replace: true);
+      expect(replacedCount, 1);
+      expect(dest.entries.first.id, 'e1');
+      expect(dest.entries.first.dateTime, originalDate);
+      expect(dest.targets.newGoldTarget, 2500.0);
+      expect(dest.targets.resetDay, 12);
+
+      // Merge mode skips duplicate IDs, appends new entries, and keeps current targets
+      await dest.updateTargets(3000.0, 600.0, 5);
+      final mergeJson = jsonEncode({
+        'version': 1,
+        'targets': {'newGoldTarget': 999.0, 'usedGoldTarget': 111.0, 'resetDay': 20},
+        'entries': [
+          {
+            'id': 'e1',
+            'weight': 99.0,
+            'isNewGold': false,
+            'notes': 'duplicate',
+            'dateTime': originalDate.toIso8601String(),
+          },
+          {
+            'id': 'e2',
+            'weight': 22.5,
+            'isNewGold': false,
+            'notes': 'second',
+            'dateTime': DateTime(2026, 6, 1).toIso8601String(),
+          },
+        ],
+      });
+      final mergedCount = await dest.importBackupJson(mergeJson, replace: false);
+      expect(mergedCount, 1);
+      expect(dest.entries.length, 2);
+      expect(dest.entries.first.weight, 10.0);
+      expect(dest.targets.newGoldTarget, 3000.0);
+
+      // Invalid JSON throws and leaves state intact
+      await expectLater(
+        dest.importBackupJson('not json', replace: true),
+        throwsA(isA<FormatException>()),
+      );
+      expect(dest.entries.length, 2);
+    });
   });
 }

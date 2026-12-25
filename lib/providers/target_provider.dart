@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../models/gold_entry.dart';
 import '../models/gold_targets.dart';
@@ -167,5 +168,68 @@ class TargetProvider extends ChangeNotifier {
     await _storageService.saveTargets(nextTargets);
     _targets = nextTargets;
     notifyListeners();
+  }
+
+  String exportBackupJson() => jsonEncode({
+        'version': 1,
+        'targets': _targets.toJson(),
+        'entries': _entries.map((e) => e.toJson()).toList(),
+      });
+
+  /// Imports entries (and targets when [replace] is true) from a JSON backup.
+  /// Throws [FormatException] without mutating state if the JSON is invalid.
+  Future<int> importBackupJson(String rawJson, {required bool replace}) async {
+    final decoded = jsonDecode(rawJson);
+    if (decoded is! Map<String, dynamic> || decoded['entries'] is! List) {
+      throw const FormatException('Invalid backup JSON');
+    }
+
+    final rawEntries = decoded['entries'] as List<dynamic>;
+    final List<GoldEntry> importedEntries = [];
+    for (final item in rawEntries) {
+      if (item is! Map<String, dynamic>) {
+        throw const FormatException('Invalid entry in backup JSON');
+      }
+      try {
+        importedEntries.add(GoldEntry.fromJson(item));
+      } catch (_) {
+        throw const FormatException('Invalid entry in backup JSON');
+      }
+    }
+
+    GoldTargets? importedTargets;
+    final rawTargets = decoded['targets'];
+    if (rawTargets is Map<String, dynamic>) {
+      try {
+        importedTargets = GoldTargets.fromJson(rawTargets);
+      } catch (_) {
+        throw const FormatException('Invalid targets in backup JSON');
+      }
+    }
+
+    final List<GoldEntry> nextEntries;
+    final int importedCount;
+    if (replace) {
+      nextEntries = importedEntries;
+      importedCount = importedEntries.length;
+    } else {
+      final existingIds = _entries.map((e) => e.id).toSet();
+      final added = importedEntries.where((e) => existingIds.add(e.id)).toList();
+      nextEntries = [..._entries, ...added];
+      importedCount = added.length;
+    }
+
+    final GoldTargets nextTargets =
+        (replace && importedTargets != null) ? importedTargets : _targets;
+
+    await _storageService.saveEntries(nextEntries);
+    if (replace && importedTargets != null) {
+      await _storageService.saveTargets(nextTargets);
+    }
+
+    _entries = nextEntries;
+    _targets = nextTargets;
+    notifyListeners();
+    return importedCount;
   }
 }
